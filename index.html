@@ -1,0 +1,1953 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BIM + APU Colombia</title>
+
+  <!-- ============================================================
+       FUENTES
+       ============================================================ -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300..800&family=JetBrains+Mono:wght@300..700&display=swap" rel="stylesheet">
+
+  <!-- ============================================================
+       TAILWIND CSS v3
+       ============================================================ -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- ============================================================
+       IMPORT MAP — three.js compartido por todas las dependencias
+       ============================================================ -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://esm.sh/three@0.160.1",
+      "three/addons/": "https://esm.sh/three@0.160.1/examples/jsm/"
+    }
+  }
+  </script>
+
+  <!-- SheetJS & Supabase -->
+  <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <!-- ============================================================
+       ESTILOS
+       ============================================================ -->
+  <style>
+    html, body { height: 100%; margin: 0; padding: 0; overflow: hidden; }
+    body {
+      font-family: '"Plus Jakarta Sans"', system-ui, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 6px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+    /* Input file ESCONDIDO pero clickeable mediante .click() */
+    #file-input {
+      position: absolute;
+      left: -9999px; top: -9999px;
+      width: 1px; height: 1px;
+      opacity: 0;
+    }
+
+    /* ===== BARRA SUPERIOR ===== */
+    .topbar {
+      background: #0f172a;
+      color: #ffffff;
+      height: 60px;
+      display: flex;
+      align-items: center;
+      padding: 0 1.25rem;
+      gap: 1.5rem;
+      flex-shrink: 0;
+    }
+
+    /* ===== VIEWPORT ===== */
+    .viewport-host {
+      position: relative;
+      overflow: hidden;
+      background: #ffffff;
+      border-radius: 1.5rem;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+    }
+    .viewport-host canvas { display: block !important; outline: none; }
+
+    /* ===== OVERLAY DE BIENVENIDA =====
+       pointer-events: none deja pasar clics al canvas, pero los hijos
+       directos los reciben (esto arregla el bug del botón inclicable). */
+    .welcome-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1rem;
+      pointer-events: none;
+      z-index: 5;
+      transition: opacity 300ms ease;
+      background: radial-gradient(ellipse at center, rgba(15,23,42,0.025) 0%, transparent 60%);
+    }
+    .welcome-overlay.hidden { opacity: 0; visibility: hidden; }
+    .welcome-overlay > * { pointer-events: auto; }
+
+    /* ===== OVERLAY DRAG ===== */
+    #drag-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(248, 250, 252, 0.92);
+      backdrop-filter: blur(8px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms ease;
+    }
+    #drag-overlay.visible { opacity: 1; pointer-events: all; }
+    #drag-overlay .frame {
+      background: #ffffff;
+      border: 2px dashed #0f172a;
+      border-radius: 1.5rem;
+      padding: 3rem 5rem;
+      text-align: center;
+      box-shadow: 0 20px 40px rgba(15,23,42,0.08);
+    }
+
+    /* ===== LOADING ===== */
+    #loading {
+      position: absolute;
+      bottom: 1.5rem;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #ffffff;
+      padding: 0.75rem 1.25rem;
+      border-radius: 9999px;
+      box-shadow: 0 10px 30px rgba(15,23,42,0.12);
+      display: none;
+      align-items: center;
+      gap: 0.75rem;
+      z-index: 50;
+      font-size: 0.85rem;
+      font-weight: 500;
+    }
+    #loading.visible { display: flex; }
+    .spinner {
+      width: 18px; height: 18px;
+      border: 2px solid #e2e8f0;
+      border-top-color: #0f172a;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ===== TOASTS ===== */
+    #toasts {
+      position: fixed;
+      bottom: 1.5rem;
+      right: 1.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      z-index: 300;
+    }
+    .toast {
+      background: #ffffff;
+      border-left: 3px solid #0f172a;
+      padding: 0.85rem 1.1rem;
+      border-radius: 1rem;
+      font-size: 0.85rem;
+      min-width: 280px;
+      max-width: 420px;
+      box-shadow: 0 10px 30px rgba(15,23,42,0.1);
+      animation: slideIn 220ms ease;
+      color: #0f172a;
+    }
+    .toast.error   { border-left-color: #ef4444; }
+    .toast.success { border-left-color: #10b981; }
+    @keyframes slideIn { from { transform: translateX(110%); opacity: 0; } }
+
+    /* ===== BOTÓN PRIMARIO ===== */
+    .btn-primary {
+      background: #0f172a;
+      color: #ffffff;
+      padding: 0.6rem 1.1rem;
+      border-radius: 9999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      border: none;
+      cursor: pointer;
+      transition: all 120ms ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+    }
+    .btn-primary:hover:not(:disabled) { background: #1e293b; transform: translateY(-1px); }
+    .btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    /* ===== PANEL DE INFO DEL MODELO (esquina inferior izquierda) ===== */
+    #model-info {
+      position: absolute;
+      bottom: 1rem;
+      left: 1rem;
+      background: rgba(255,255,255,0.96);
+      backdrop-filter: blur(8px);
+      border-radius: 1rem;
+      padding: 0.85rem 1.1rem;
+      box-shadow: 0 4px 16px rgba(15,23,42,0.06);
+      font-size: 0.78rem;
+      display: none;
+      z-index: 10;
+      max-width: 320px;
+    }
+    #model-info.visible { display: block; }
+    #model-info .label {
+      font-size: 0.62rem;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: #64748b;
+      font-weight: 600;
+    }
+    #model-info .row {
+      display: flex;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0.25rem 0;
+    }
+    #model-info .row .k { color: #64748b; }
+    #model-info .row .v {
+      font-weight: 600;
+      color: #0f172a;
+      font-family: '"JetBrains Mono"', monospace;
+      font-size: 0.78rem;
+    }
+    /* ===== PANEL DE PRESUPUESTO (Izquierdo) ===== */
+    #budget-panel {
+      position: absolute;
+      top: 1rem;
+      left: 1rem;
+      bottom: 1rem;
+      width: 320px;
+      background: rgba(255,255,255,0.98);
+      backdrop-filter: blur(12px);
+      border-radius: 1.5rem;
+      box-shadow: 0 20px 40px rgba(15,23,42,0.1);
+      display: flex;
+      flex-direction: column;
+      transform: translateX(-120%);
+      transition: transform 300ms cubic-bezier(0.16, 1, 0.3, 1);
+      z-index: 20;
+      border: 1px solid rgba(226, 232, 240, 0.8);
+    }
+    #budget-panel.open { transform: translateX(0); }
+    #budget-panel .panel-header {
+      padding: 1.25rem 1.5rem;
+      border-bottom: 1px solid #f1f5f9;
+      flex-shrink: 0;
+    }
+    #budget-panel .panel-content {
+      flex: 1;
+      overflow-y: auto;
+      padding: 1.5rem;
+    }
+
+    /* ===== PANEL DE PROPIEDADES (Derecho) ===== */
+    #properties-panel {
+      position: absolute;
+      top: 1rem;
+      right: 1rem;
+      bottom: 1rem;
+      width: 340px;
+      background: rgba(255,255,255,0.98);
+      backdrop-filter: blur(12px);
+      border-radius: 1.5rem;
+      box-shadow: 0 20px 40px rgba(15,23,42,0.1);
+      display: flex;
+      flex-direction: column;
+      transform: translateX(120%);
+      transition: transform 300ms cubic-bezier(0.16, 1, 0.3, 1);
+      z-index: 20;
+      border: 1px solid rgba(226, 232, 240, 0.8);
+    }
+    #properties-panel.open { transform: translateX(0); }
+    
+    /* ===== MODALES ===== */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.6);
+      backdrop-filter: blur(4px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 200ms ease;
+    }
+    .modal-overlay.open { opacity: 1; pointer-events: all; }
+    
+    .modal-content {
+      background: #ffffff;
+      border-radius: 1.5rem;
+      width: 90%;
+      max-width: 900px;
+      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
+      transform: scale(0.95) translateY(10px);
+      transition: all 200ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .modal-overlay.open .modal-content { transform: scale(1) translateY(0); }
+    
+    .modal-header {
+      padding: 1.25rem 1.5rem;
+      border-bottom: 1px solid #e2e8f0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .modal-body {
+      padding: 1.5rem;
+      overflow-y: auto;
+      flex: 1;
+    }
+    
+    /* ===== TABLAS APU ===== */
+    .apu-table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+    }
+    .apu-table th {
+      background: #f8fafc;
+      padding: 0.75rem 1rem;
+      text-align: left;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: #475569;
+      border-bottom: 1px solid #e2e8f0;
+      position: sticky;
+      top: 0;
+    }
+    .apu-table td {
+      padding: 0.75rem 1rem;
+      font-size: 0.85rem;
+      border-bottom: 1px solid #f1f5f9;
+      color: #0f172a;
+    }
+    .apu-table tr:hover td { background: #f8fafc; }
+    .apu-table tr.selected td { background: #e0f2fe; }
+    #properties-panel .panel-header {
+      padding: 1.25rem 1.5rem;
+      border-bottom: 1px solid #f1f5f9;
+      flex-shrink: 0;
+    }
+    #properties-panel .panel-content {
+      flex: 1;
+      overflow-y: auto;
+      padding: 1.5rem;
+    }
+    .pset-group { margin-bottom: 1.75rem; }
+    .pset-title {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.15em;
+      color: #64748b;
+      font-weight: 700;
+      margin-bottom: 0.75rem;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 0.4rem;
+    }
+    .prop-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 0.35rem 0;
+      border-bottom: 1px dashed #f1f5f9;
+      gap: 1rem;
+    }
+    .prop-row:last-child { border-bottom: none; }
+    .prop-name { color: #64748b; font-size: 0.75rem; flex: 1; line-height: 1.4; }
+    .prop-value { color: #0f172a; font-weight: 600; font-size: 0.75rem; text-align: right; word-break: break-all; flex: 1; line-height: 1.4; font-family: '"JetBrains Mono"', monospace;}
+
+    /* ===== BOTÓN APU (placeholder) ===== */
+    .btn-apu {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      color: #ffffff;
+      padding: 0.7rem 1.2rem;
+      border-radius: 0.75rem;
+      font-size: 0.8rem;
+      font-weight: 600;
+      border: none;
+      cursor: pointer;
+      transition: all 180ms ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      width: 100%;
+      margin-top: 0.75rem;
+    }
+    .btn-apu:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(15,23,42,0.25); }
+    .btn-apu:disabled { opacity: 0.35; cursor: not-allowed; background: #94a3b8; }
+
+    /* ===== BADGE DE CATEGORÍA IFC ===== */
+    .cat-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.25rem 0.7rem;
+      border-radius: 9999px;
+      font-size: 0.7rem;
+      font-weight: 600;
+      background: #f1f5f9;
+      color: #334155;
+    }
+    .cat-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    /* ===== CHIPS DE MATERIAL ===== */
+    .mat-chip {
+      display: inline-block;
+      padding: 0.2rem 0.55rem;
+      border-radius: 0.5rem;
+      font-size: 0.68rem;
+      font-weight: 500;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      color: #475569;
+      margin: 0.15rem;
+    }
+
+    /* ===== TARJETA DE CANTIDAD ===== */
+    .qty-card {
+      background: #f8fafc;
+      border-radius: 0.75rem;
+      padding: 0.65rem 0.9rem;
+      margin-bottom: 0.4rem;
+      border: 1px solid #f1f5f9;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .qty-label { font-size: 0.68rem; color: #64748b; font-weight: 500; }
+    .qty-value { font-size: 1rem; font-weight: 700; color: #0f172a; font-family: '"JetBrains Mono"', monospace; }
+    .qty-unit { font-size: 0.7rem; color: #94a3b8; font-weight: 500; margin-left: 0.2rem; }
+
+    /* ===== GRUPO DE FAMILIA (multi-selección diferente) ===== */
+    .family-group {
+      border: 1px solid #e2e8f0;
+      border-radius: 1rem;
+      padding: 1rem 1.1rem;
+      margin-bottom: 1rem;
+      background: #ffffff;
+    }
+    .family-group-header {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.75rem;
+      padding-bottom: 0.5rem;
+      border-bottom: 1px solid #f1f5f9;
+    }
+    .family-count {
+      font-size: 0.62rem;
+      font-weight: 600;
+      color: #94a3b8;
+      background: #f1f5f9;
+      padding: 0.15rem 0.5rem;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ============================================================
+       BARRA SUPERIOR
+       ============================================================ -->
+  <header class="topbar">
+    <div class="flex items-center gap-2.5">
+      <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="text-white">
+        <path d="M12 2 L22 7 V17 L12 22 L2 17 V7 Z"/>
+        <path d="M12 2 V12 M12 12 L22 7 M12 12 L2 7"/>
+      </svg>
+      <div class="leading-tight">
+        <div class="text-base font-bold tracking-tight">BIM + APU</div>
+        <div class="text-[10px] uppercase tracking-[0.25em] text-white/55">Colombia</div>
+      </div>
+    </div>
+
+    <div class="flex-1"></div>
+
+    <div class="flex items-center gap-3">
+      <button id="btn-apu-db" type="button" class="bg-indigo-600 text-white px-3.5 py-1.5 rounded-full text-xs font-semibold hover:bg-indigo-500 transition">
+        <span class="flex items-center gap-1.5"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h7"/></svg> Base APU</span>
+      </button>
+      <span id="file-status" class="font-mono text-[11px] text-white/55 ml-2">Sin modelo</span>
+      <button id="btn-load-ifc-top" type="button"
+              class="bg-white text-slate-900 px-3.5 py-1.5 rounded-full text-xs font-semibold hover:bg-slate-100 transition">
+        + Cargar IFC
+      </button>
+    </div>
+  </header>
+
+  <!-- Input file fuera de pantalla pero clickeable -->
+  <input type="file" id="file-input" accept=".ifc" />
+
+  <!-- ============================================================
+       CONTENEDOR PRINCIPAL — Visor 3D a pantalla completa
+       ============================================================ -->
+  <main style="height: calc(100% - 60px); padding: 1rem;">
+    <div id="viewport-host" class="viewport-host" style="height: 100%;">
+
+      <!-- Overlay de bienvenida -->
+      <div id="welcome-overlay" class="welcome-overlay">
+        <div class="bg-white border border-slate-200 rounded-full px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-slate-500 font-semibold">
+          Cargar modelo
+        </div>
+        <h1 class="text-3xl font-bold text-slate-900 m-0 -tracking-tight">Arrastra un archivo IFC</h1>
+        <p class="text-slate-500 text-sm max-w-md text-center leading-relaxed m-0">
+          Suelta el archivo <span class="font-mono text-slate-900">.ifc</span> en
+          cualquier lugar de la ventana, o usa el botón.
+        </p>
+        <button id="btn-load-ifc-welcome" type="button" class="btn-primary mt-2">
+          Seleccionar archivo IFC
+        </button>
+        <div id="boot-status" class="text-xs text-slate-400 font-mono mt-2">Iniciando motor 3D…</div>
+      </div>
+
+      <!-- Spinner de carga (cuando hay modelo procesándose) -->
+      <div id="loading">
+        <div class="spinner"></div>
+        <span id="loading-text">Procesando IFC…</span>
+      </div>
+
+      <!-- Info del modelo cargado -->
+      <div id="model-info">
+        <div class="label mb-1.5">Modelo cargado</div>
+        <div class="row"><span class="k">Archivo</span><span class="v" id="info-filename">—</span></div>
+        <div class="row"><span class="k">Schema IFC</span><span class="v" id="info-schema">—</span></div>
+        <div class="row"><span class="k">Meshes</span><span class="v" id="info-meshes">—</span></div>
+        <div class="row"><span class="k">Triángulos</span><span class="v" id="info-tris">—</span></div>
+      </div>
+
+      <!-- ============================================================
+           PANEL DE PRESUPUESTO (Izquierda)
+           ============================================================ -->
+      <aside id="budget-panel">
+        <div class="panel-header flex justify-between items-center">
+          <div>
+            <div class="panel-title font-bold text-slate-900 text-lg">Presupuesto</div>
+            <div class="panel-subtitle text-xs text-slate-500 mt-1 font-mono">Resumen de costos</div>
+          </div>
+          <button id="btn-close-budget" class="text-slate-400 hover:text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-full p-2 transition">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+        <div class="panel-content flex flex-col h-full" id="budget-content">
+          <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 mb-4 text-center">
+            <div class="text-[10px] uppercase tracking-wider text-slate-500 font-bold mb-1">Costo Total</div>
+            <div class="text-xl font-bold text-emerald-600 font-mono" id="budget-total">$ 0.00</div>
+          </div>
+          
+          <div class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2 border-b border-slate-100 pb-1">Desglose por Elemento</div>
+          <div id="budget-items-list" class="flex-1 overflow-y-auto">
+            <!-- Items del presupuesto inyectados aquí -->
+            <div class="text-center text-sm text-slate-500 mt-10">No hay APUs asignados.</div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- ============================================================
+           PANEL DE PROPIEDADES (Derecha)
+           ============================================================ -->
+      <aside id="properties-panel">
+        <div class="panel-header flex justify-between items-center">
+          <div>
+            <div class="panel-title font-bold text-slate-900 text-lg" id="prop-title">Propiedades</div>
+            <div class="panel-subtitle text-xs text-slate-500 mt-1 font-mono" id="prop-subtitle">Selecciona un elemento</div>
+          </div>
+          <button id="btn-close-props" class="text-slate-400 hover:text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-full p-2 transition">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+        <div class="panel-content" id="prop-content">
+          <!-- Los Psets se inyectan aquí -->
+        </div>
+      </aside>
+
+    </div>
+  </main>
+
+  <!-- OVERLAYS GLOBALES -->
+  <div id="drag-overlay">
+    <div class="frame">
+      <h2 class="text-3xl font-bold text-slate-900 m-0 -tracking-tight">Suelta el IFC</h2>
+      <div class="font-mono text-xs text-slate-500 tracking-widest uppercase mt-1">procesamiento al soltar</div>
+    </div>
+  </div>
+
+  <div id="toasts"></div>
+
+
+  <!-- ============================================================
+       LÓGICA — Three.js + web-ifc, sin intermediarios
+       ============================================================ -->
+  <!-- ============================================================
+       MODAL: BASE DE DATOS APU
+       ============================================================ -->
+  <div id="apu-db-modal" class="modal-overlay">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h2 class="text-xl font-bold text-slate-900">Base de Datos APU</h2>
+          <p class="text-xs text-slate-500 font-mono mt-0.5">Gestión de Análisis de Precios Unitarios</p>
+        </div>
+        <button id="btn-close-apu-db" class="text-slate-400 hover:text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-full p-2 transition">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body flex flex-col gap-4" style="height: 60vh;">
+        
+        <!-- Controles -->
+        <div class="flex justify-between items-center bg-slate-50 p-3 rounded-xl border border-slate-200">
+          <div class="flex items-center gap-3">
+            <button id="btn-upload-excel" class="bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-xs font-semibold hover:bg-emerald-500 transition flex items-center gap-2">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+              Subir Excel
+            </button>
+            <input type="file" id="excel-input" accept=".xlsx, .xls" class="hidden" />
+            <button id="btn-config-supabase" class="bg-white text-slate-700 border border-slate-300 px-3 py-1.5 rounded-lg text-xs font-semibold hover:bg-slate-50 transition flex items-center gap-2">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5"/></svg>
+              Configurar Supabase
+            </button>
+          </div>
+          <div class="text-xs text-slate-500 font-mono">
+            <span id="apu-count">0</span> APUs en base de datos
+          </div>
+        </div>
+
+        <!-- Tabla de datos -->
+        <div class="flex-1 overflow-auto border border-slate-200 rounded-xl relative">
+          <table class="apu-table">
+            <thead>
+              <tr>
+                <th>Código</th>
+                <th>Descripción</th>
+                <th>Unidad</th>
+                <th>Valor Unitario ($)</th>
+              </tr>
+            </thead>
+            <tbody id="apu-table-body">
+              <tr>
+                <td colspan="4" class="text-center py-8 text-slate-500">No hay datos. Sube un archivo Excel para comenzar.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================
+       MODAL: SELECCIONAR APU
+       ============================================================ -->
+  <div id="apu-select-modal" class="modal-overlay">
+    <div class="modal-content" style="max-width: 600px;">
+      <div class="modal-header">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900">Asignar APU al elemento</h2>
+          <p class="text-xs text-slate-500 font-mono mt-0.5" id="apu-select-target-name">Elemento seleccionado</p>
+        </div>
+        <button id="btn-close-apu-select" class="text-slate-400 hover:text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-full p-2 transition">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body flex flex-col gap-3" style="max-height: 50vh;">
+        <input type="text" id="apu-search" placeholder="Buscar por código o descripción..." class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        <div class="flex-1 overflow-auto border border-slate-200 rounded-lg">
+          <table class="apu-table" style="cursor: pointer;">
+            <tbody id="apu-select-list">
+              <!-- Lista de APUs se llena por JS -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+
+    // ============================================================
+    // 1) IMPORTS
+    // - three (compartido vía import map)
+    // - OrbitControls (de three/addons)
+    // - web-ifc (la librería WASM oficial de buildingSMART)
+    // ============================================================
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+    // web-ifc se importa como módulo ESM desde esm.sh.
+    // ?bundle=true le pide a esm.sh que empaquete el módulo
+    // (útil para evitar problemas con web-ifc-api.js que importa
+    // archivos relativos).
+    import * as WebIFC from "https://esm.sh/web-ifc@0.0.57?bundle";
+
+    // ============================================================
+    // 2) CONFIG
+    // El path del WASM tiene que apuntar a la MISMA versión del paquete
+    // que importamos arriba. Si no, web-ifc no podrá inicializarse.
+    // ============================================================
+    const CONFIG = {
+      WEB_IFC_VERSION: '0.0.57',
+      WASM_PATH: 'https://unpkg.com/web-ifc@0.0.57/'
+    };
+
+    // ============================================================
+    // 3) ESTADO
+    // ============================================================
+    const state = {
+      scene: null,
+      camera: null,
+      renderer: null,
+      controls: null,
+      ifcApi: null,
+      modelGroup: null,         // THREE.Group con el modelo actual
+      currentModelID: null      // ID en web-ifc del modelo abierto
+    };
+
+    // ============================================================
+    // 4) UTILIDADES
+    // ============================================================
+    function toast(message, kind = 'info', duration = 3000) {
+      const container = document.getElementById('toasts');
+      const el = document.createElement('div');
+      el.className = `toast ${kind}`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.transition = 'opacity 220ms ease';
+        el.style.opacity = '0';
+        setTimeout(() => el.remove(), 220);
+      }, duration);
+    }
+
+    function setBootStatus(text) {
+      const el = document.getElementById('boot-status');
+      if (el) el.textContent = text;
+    }
+
+    function setLoading(visible, text = 'Procesando IFC…') {
+      const el = document.getElementById('loading');
+      el.classList.toggle('visible', visible);
+      document.getElementById('loading-text').textContent = text;
+    }
+
+
+    // ============================================================
+    // 5) ESCENA THREE.JS
+    // Configuración mínima pero profesional:
+    // - PerspectiveCamera
+    // - WebGLRenderer con antialiasing
+    // - OrbitControls para navegación con mouse/touch
+    // - Iluminación: hemisférica + direccional para mostrar volumen
+    // - Grid en el suelo
+    // ============================================================
+    function initThreeScene() {
+      const container = document.getElementById('viewport-host');
+
+      // Escena
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color('#f1f5f9'); // slate-100
+
+      // Cámara
+      const camera = new THREE.PerspectiveCamera(
+        45,
+        container.clientWidth / container.clientHeight,
+        0.1, 5000
+      );
+      camera.position.set(20, 20, 20);
+      camera.lookAt(0, 0, 0);
+
+      // Renderer
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+      renderer.setPixelRatio(window.devicePixelRatio);
+      renderer.setSize(container.clientWidth, container.clientHeight);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      container.appendChild(renderer.domElement);
+
+      // Controles orbitales
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.05;
+      controls.target.set(0, 0, 0);
+
+      // Iluminación: hemisférica suave + direccional para volumen
+      const hemi = new THREE.HemisphereLight(0xffffff, 0xe2e8f0, 0.85);
+      scene.add(hemi);
+
+      const dir = new THREE.DirectionalLight(0xffffff, 0.7);
+      dir.position.set(10, 20, 10);
+      scene.add(dir);
+
+      // Grid sutil en el plano XZ
+      const grid = new THREE.GridHelper(100, 50, 0x94a3b8, 0xe2e8f0);
+      grid.material.opacity = 0.4;
+      grid.material.transparent = true;
+      scene.add(grid);
+
+      // Loop de render
+      function animate() {
+        requestAnimationFrame(animate);
+        controls.update();
+        renderer.render(scene, camera);
+      }
+      animate();
+
+      // Redimensionar con la ventana
+      const resize = () => {
+        const w = container.clientWidth, h = container.clientHeight;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+      };
+      window.addEventListener('resize', resize);
+      new ResizeObserver(resize).observe(container);
+
+      // Guardar referencias
+      state.scene = scene;
+      state.camera = camera;
+      state.renderer = renderer;
+      state.controls = controls;
+    }
+
+
+    // ============================================================
+    // 6) INICIALIZAR web-ifc (la librería WASM)
+    // Pasos:
+    //   a) instanciar IfcAPI
+    //   b) decirle dónde está el .wasm (CDN unpkg)
+    //   c) await Init() → carga del WASM y compilación
+    // ============================================================
+    async function initIfcApi() {
+      setBootStatus('Inicializando web-ifc…');
+
+      const ifcApi = new WebIFC.IfcAPI();
+      // El segundo argumento "true" indica que el path es absoluto.
+      ifcApi.SetWasmPath(CONFIG.WASM_PATH, true);
+      await ifcApi.Init();
+
+      state.ifcApi = ifcApi;
+      setBootStatus(`web-ifc ${CONFIG.WEB_IFC_VERSION} listo · arrastra un IFC`);
+    }
+
+
+    // ============================================================
+    // 7) CARGAR Y PARSEAR UN ARCHIVO IFC
+    // Flujo (basado en el ejemplo oficial de three.js / web-ifc):
+    //   1. Leer File → Uint8Array
+    //   2. ifcApi.OpenModel(data) → modelID
+    //   3. ifcApi.LoadAllGeometry(modelID) → vector de FlatMesh
+    //   4. Para cada FlatMesh.geometries:
+    //        - GetGeometry(geometryExpressID)
+    //        - GetVertexArray + GetIndexArray
+    //        - Construir BufferGeometry con interleaved buffer
+    //        - Aplicar flatTransformation (matriz 4x4)
+    //        - Material con el color devuelto (rgba)
+    //   5. Añadir todos a un Group, añadir a la escena
+    //   6. Encuadrar la cámara al bounding box del Group
+    // ============================================================
+    async function loadIFCFile(file) {
+      if (!file) return;
+      if (!state.ifcApi) {
+        toast('El motor IFC aún se está inicializando…', 'error');
+        return;
+      }
+
+      setLoading(true, `Leyendo ${file.name}…`);
+
+      try {
+        // 1) Leer archivo
+        const buffer = await file.arrayBuffer();
+        const data = new Uint8Array(buffer);
+
+        // 2) Limpiar modelo previo
+        clearSelection();
+        if (state.modelGroup) {
+          state.scene.remove(state.modelGroup);
+          disposeGroup(state.modelGroup);
+          state.modelGroup = null;
+        }
+        if (state.currentModelID != null) {
+          try { state.ifcApi.CloseModel(state.currentModelID); } catch(e){}
+          state.currentModelID = null;
+        }
+
+        // 3) Abrir el modelo en web-ifc
+        setLoading(true, `Parseando IFC…`);
+        await new Promise(r => setTimeout(r, 30)); // permitir repintar UI
+
+        const modelID = state.ifcApi.OpenModel(data, {
+          COORDINATE_TO_ORIGIN: true,  // mueve el modelo al origen automáticamente
+          USE_FAST_BOOLS: true         // booleanas rápidas (algunas pueden fallar)
+        });
+        state.currentModelID = modelID;
+
+        // Schema IFC del archivo
+        let schema = '—';
+        try { schema = state.ifcApi.GetModelSchema(modelID); } catch(e){}
+
+        // 4) Generar toda la geometría
+        setLoading(true, `Generando geometría…`);
+        await new Promise(r => setTimeout(r, 30));
+
+        const flatMeshes = state.ifcApi.LoadAllGeometry(modelID);
+        const group = new THREE.Group();
+        group.name = file.name;
+
+        let totalMeshes = 0;
+        let totalTris = 0;
+
+        const meshCount = flatMeshes.size();
+        for (let i = 0; i < meshCount; i++) {
+          const flatMesh = flatMeshes.get(i);
+          const placedGeometries = flatMesh.geometries;
+          const placedCount = placedGeometries.size();
+
+          for (let j = 0; j < placedCount; j++) {
+            const placedGeom = placedGeometries.get(j);
+            const mesh = createMeshFromPlacedGeometry(modelID, placedGeom, flatMesh.expressID);
+            if (mesh) {
+              group.add(mesh);
+              totalMeshes++;
+              if (mesh.geometry.index) {
+                totalTris += mesh.geometry.index.count / 3;
+              }
+            }
+          }
+
+          // Actualizar progreso cada 100 meshes para no bloquear UI.
+          if (i % 100 === 0 && i > 0) {
+            const pct = Math.round((i / meshCount) * 100);
+            setLoading(true, `Generando geometría… ${pct}%`);
+            await new Promise(r => setTimeout(r, 0));
+          }
+        }
+
+        // 5) Añadir a la escena
+        state.scene.add(group);
+        state.modelGroup = group;
+
+        // 5.5) Extraer Psets para el panel de propiedades
+        await loadProperties(modelID);
+
+        // 6) Encuadrar cámara al bounding box
+        frameModel(group);
+
+        // 7) Actualizar UI
+        document.getElementById('welcome-overlay').classList.add('hidden');
+        document.getElementById('file-status').textContent = file.name;
+        document.getElementById('info-filename').textContent = file.name.length > 24
+          ? file.name.slice(0,21) + '…' : file.name;
+        document.getElementById('info-schema').textContent = schema;
+        document.getElementById('info-meshes').textContent = totalMeshes.toLocaleString('es-CO');
+        document.getElementById('info-tris').textContent = Math.round(totalTris).toLocaleString('es-CO');
+        document.getElementById('model-info').classList.add('visible');
+
+        setLoading(false);
+        toast(`Modelo cargado: ${totalMeshes} meshes`, 'success', 4000);
+
+      } catch (err) {
+        console.error('Error cargando IFC:', err);
+        setLoading(false);
+        toast(`Error al cargar IFC: ${err.message || err}`, 'error', 6000);
+      }
+    }
+
+
+    // ============================================================
+    // 8) CONSTRUIR UN MESH DE THREE.JS DESDE UNA PlacedGeometry
+    // ============================================================
+    function createMeshFromPlacedGeometry(modelID, placedGeometry, expressID) {
+      try {
+        // Obtener la geometría cruda desde web-ifc.
+        const geom = state.ifcApi.GetGeometry(modelID, placedGeometry.geometryExpressID);
+
+        // Punteros al buffer de vértices y al de índices.
+        // GetVertexData() → puntero, GetVertexDataSize() → tamaño en bytes/floats.
+        const verts = state.ifcApi.GetVertexArray(
+          geom.GetVertexData(),
+          geom.GetVertexDataSize()
+        );
+        const indices = state.ifcApi.GetIndexArray(
+          geom.GetIndexData(),
+          geom.GetIndexDataSize()
+        );
+
+        // El array de vértices viene "interleaved":
+        // [posX, posY, posZ, normX, normY, normZ, posX, posY, posZ, ...]
+        // 6 floats por vértice → usamos InterleavedBuffer.
+        const bufferGeom = new THREE.BufferGeometry();
+        const interleaved = new THREE.InterleavedBuffer(verts, 6);
+        bufferGeom.setAttribute('position', new THREE.InterleavedBufferAttribute(interleaved, 3, 0));
+        bufferGeom.setAttribute('normal',   new THREE.InterleavedBufferAttribute(interleaved, 3, 3));
+        bufferGeom.setIndex(new THREE.BufferAttribute(indices, 1));
+
+        // Liberar memoria nativa de WebAssembly (importante con muchos elementos).
+        geom.delete();
+
+        // Color del elemento: viene como {x,y,z,w} (rgba en 0..1).
+        const color = placedGeometry.color;
+        const threeColor = new THREE.Color(color.x, color.y, color.z);
+        const material = new THREE.MeshPhongMaterial({
+          color: threeColor,
+          side: THREE.DoubleSide,
+          flatShading: false
+        });
+        if (color.w < 1) {
+          material.transparent = true;
+          material.opacity = color.w;
+        }
+
+        const mesh = new THREE.Mesh(bufferGeom, material);
+
+        // Aplicar la transformación local. flatTransformation es un array
+        // de 16 floats (matriz 4x4 column-major según especificación web-ifc).
+        const matrix = new THREE.Matrix4();
+        matrix.fromArray(placedGeometry.flatTransformation);
+        mesh.matrix = matrix;
+        mesh.matrixAutoUpdate = false;
+
+        // Guardar el expressID para futuras consultas (selección, etc.).
+        mesh.userData.expressID = expressID;
+        mesh.userData.geometryExpressID = placedGeometry.geometryExpressID;
+
+        return mesh;
+      } catch (err) {
+        console.warn(`Error creando mesh para expressID ${expressID}:`, err);
+        return null;
+      }
+    }
+
+
+    // ============================================================
+    // 9) ENCUADRAR LA CÁMARA AL MODELO
+    // ============================================================
+    function frameModel(group) {
+      const box = new THREE.Box3().setFromObject(group);
+      if (box.isEmpty()) return;
+
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+
+      // Distancia para que el modelo ocupe ~70% del viewport.
+      const maxDim = Math.max(size.x, size.y, size.z);
+      const fov = state.camera.fov * (Math.PI / 180);
+      const dist = (maxDim / 2) / Math.tan(fov / 2) * 1.8;
+
+      // Posicionar la cámara en una diagonal sobre el modelo.
+      state.camera.position.set(
+        center.x + dist * 0.7,
+        center.y + dist * 0.6,
+        center.z + dist * 0.7
+      );
+      state.camera.lookAt(center);
+
+      // Actualizar el target de los controles.
+      state.controls.target.copy(center);
+      state.controls.update();
+
+      // Ajustar near/far para evitar clipping con modelos grandes o pequeños.
+      state.camera.near = Math.max(0.01, maxDim / 1000);
+      state.camera.far = maxDim * 100;
+      state.camera.updateProjectionMatrix();
+    }
+
+
+    // ============================================================
+    // 10) LIMPIAR MEMORIA DE UN GRUPO DE MESHES
+    // ============================================================
+    function disposeGroup(group) {
+      group.traverse(obj => {
+        if (obj.isMesh) {
+          obj.geometry?.dispose();
+          if (Array.isArray(obj.material)) obj.material.forEach(m => m.dispose());
+          else obj.material?.dispose();
+        }
+      });
+    }
+
+
+    // ============================================================
+    // 10.5) DATOS DE ELEMENTOS — Psets, Materiales, Categorías, Qto
+    // ============================================================
+    const psetsMap = new Map();
+    const materialsMap = new Map();
+    const IFC_TYPE_NAMES = {};
+
+    // Colores por categoría IFC (consensuados con el usuario)
+    const CAT_COLORS = {
+      'IFCWALL':'#3b82f6','IFCWALLSTANDARDCASE':'#3b82f6','IFCSLAB':'#64748b',
+      'IFCCOLUMN':'#f59e0b','IFCBEAM':'#f97316','IFCROOF':'#ef4444',
+      'IFCSTAIR':'#8b5cf6','IFCWINDOW':'#0ea5e9','IFCDOOR':'#10b981',
+      'IFCFOOTING':'#78716c','IFCRAMP':'#ec4899','IFCCURTAINWALL':'#6366f1',
+      'IFCPLATE':'#14b8a6','IFCMEMBER':'#f43f5e','IFCFURNISHINGELEMENT':'#d946ef'
+    };
+    // Etiquetas en español
+    const CAT_LABELS = {
+      'IFCWALL':'Muro','IFCWALLSTANDARDCASE':'Muro','IFCSLAB':'Losa',
+      'IFCCOLUMN':'Columna','IFCBEAM':'Viga','IFCROOF':'Cubierta',
+      'IFCSTAIR':'Escalera','IFCWINDOW':'Ventana','IFCDOOR':'Puerta',
+      'IFCFOOTING':'Cimentación','IFCRAMP':'Rampa','IFCCURTAINWALL':'Muro Cortina',
+      'IFCPLATE':'Placa','IFCMEMBER':'Miembro','IFCFURNISHINGELEMENT':'Mobiliario',
+      'IFCSPACE':'Espacio','IFCRAILING':'Baranda','IFCCOVERING':'Revestimiento',
+      'IFCBUILDINGELEMENTPROXY':'Elemento Genérico','IFCSTAIRFLIGHT':'Tramo Escalera'
+    };
+
+    function catColor(c) { return CAT_COLORS[c] || '#9ca3af'; }
+    function catLabel(c) { return CAT_LABELS[c] || c.replace('IFC',''); }
+
+    async function loadProperties(modelID) {
+      setLoading(true, 'Extrayendo propiedades…');
+      await new Promise(function(r){ setTimeout(r, 10); });
+      psetsMap.clear();
+      materialsMap.clear();
+
+      // Construir mapa inverso de tipos IFC
+      for (var k in WebIFC) {
+        if (typeof WebIFC[k] === 'number' && k.indexOf('IFC') === 0) {
+          IFC_TYPE_NAMES[WebIFC[k]] = k;
+        }
+      }
+
+      var ifcApi = state.ifcApi;
+
+      // --- Psets ---
+      try {
+        var rels = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCRELDEFINESBYPROPERTIES);
+        for (var i = 0; i < rels.size(); i++) {
+          var relID = rels.get(i);
+          var rel = ifcApi.GetLine(modelID, relID);
+          if (rel && rel.RelatedObjects && rel.RelatingPropertyDefinition) {
+            var psetID = rel.RelatingPropertyDefinition.value;
+            var pset = ifcApi.GetLine(modelID, psetID);
+            rel.RelatedObjects.forEach(function(obj) {
+              var elID = obj.value;
+              if (!psetsMap.has(elID)) psetsMap.set(elID, []);
+              psetsMap.get(elID).push(pset);
+            });
+          }
+        }
+      } catch (e) { console.warn('Error Psets:', e); }
+
+      // --- Materiales (IfcRelAssociatesMaterial) ---
+      try {
+        var matRels = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCRELASSOCIATESMATERIAL);
+        for (var mi = 0; mi < matRels.size(); mi++) {
+          var mrel = ifcApi.GetLine(modelID, matRels.get(mi));
+          if (!mrel || !mrel.RelatingMaterial || !mrel.RelatedObjects) continue;
+          var matNames = extractMaterialNames(modelID, mrel.RelatingMaterial.value);
+          mrel.RelatedObjects.forEach(function(obj) {
+            var eid = obj.value;
+            if (!materialsMap.has(eid)) materialsMap.set(eid, []);
+            var arr = materialsMap.get(eid);
+            matNames.forEach(function(n) { if (n && arr.indexOf(n) === -1) arr.push(n); });
+          });
+        }
+      } catch (e) { console.warn('Error materiales:', e); }
+    }
+
+    // Extrae nombres de material recursivamente según el tipo IFC
+    function extractMaterialNames(modelID, matID) {
+      var names = [];
+      try {
+        var mat = state.ifcApi.GetLine(modelID, matID);
+        var mtype = state.ifcApi.GetLineType(modelID, matID);
+        if (mtype === WebIFC.IFCMATERIAL) {
+          names.push(fv(mat.Name));
+        } else if (mtype === WebIFC.IFCMATERIALLAYERSETUSAGE && mat.ForLayerSet) {
+          var ls = state.ifcApi.GetLine(modelID, mat.ForLayerSet.value);
+          if (ls && ls.MaterialLayers) ls.MaterialLayers.forEach(function(lr) {
+            var layer = state.ifcApi.GetLine(modelID, lr.value);
+            if (layer && layer.Material) { var m2 = state.ifcApi.GetLine(modelID, layer.Material.value); names.push(fv(m2.Name)); }
+          });
+        } else if (mtype === WebIFC.IFCMATERIALLAYERSET && mat.MaterialLayers) {
+          mat.MaterialLayers.forEach(function(lr) {
+            var layer = state.ifcApi.GetLine(modelID, lr.value);
+            if (layer && layer.Material) { var m2 = state.ifcApi.GetLine(modelID, layer.Material.value); names.push(fv(m2.Name)); }
+          });
+        } else if (mtype === WebIFC.IFCMATERIALCONSTITUENTSET && mat.MaterialConstituents) {
+          mat.MaterialConstituents.forEach(function(cr) {
+            var c = state.ifcApi.GetLine(modelID, cr.value);
+            if (c && c.Material) { var m2 = state.ifcApi.GetLine(modelID, c.Material.value); names.push(fv(m2.Name)); }
+          });
+        } else if (mtype === WebIFC.IFCMATERIALLIST && mat.Materials) {
+          mat.Materials.forEach(function(mr) { var m2 = state.ifcApi.GetLine(modelID, mr.value); names.push(fv(m2.Name)); });
+        } else if (mat.Name) {
+          names.push(fv(mat.Name));
+        }
+      } catch(e) {}
+      return names.filter(function(n) { return n && n !== ''; });
+    }
+
+    // Alias corto para formatPropertyValue
+    function fv(val) {
+      if (val === null || val === undefined) return '';
+      if (typeof val === 'object' && val.value !== undefined) return String(val.value);
+      return String(val);
+    }
+    var formatPropertyValue = fv;
+
+    // Resolver categoría IFC real (con override IfcExportAs de Revit)
+    function resolveCategory(modelID, expressID) {
+      var base = 'UNKNOWN';
+      try {
+        // Intentar obtener el tipo por distintos métodos de web-ifc
+        if (state.ifcApi.GetLineType) {
+          var typeNum = state.ifcApi.GetLineType(modelID, expressID);
+          if (typeNum && IFC_TYPE_NAMES[typeNum]) base = IFC_TYPE_NAMES[typeNum];
+        }
+      } catch(e) {}
+      // Si no se pudo con GetLineType, intentar con la propiedad type del objeto
+      if (base === 'UNKNOWN') {
+        try {
+          var el = state.ifcApi.GetLine(modelID, expressID);
+          if (el && el.type !== undefined && IFC_TYPE_NAMES[el.type]) {
+            base = IFC_TYPE_NAMES[el.type];
+          } else if (el && el.__type !== undefined && IFC_TYPE_NAMES[el.__type]) {
+            base = IFC_TYPE_NAMES[el.__type];
+          }
+        } catch(e) {}
+      }
+      // Buscar override IfcExportAs en los Psets
+      try {
+        if (psetsMap.has(expressID)) {
+          var plist = psetsMap.get(expressID);
+          for (var i = 0; i < plist.length; i++) {
+            var ps = plist[i];
+            if (!ps.HasProperties) continue;
+            for (var j = 0; j < ps.HasProperties.length; j++) {
+              try {
+                var pr = state.ifcApi.GetLine(modelID, ps.HasProperties[j].value);
+                var pn = fv(pr.Name);
+                if (pn === 'IfcExportAs' || pn === 'IFCExportAs') {
+                  var ov = fv(pr.NominalValue);
+                  if (ov && ov.length > 3) return ov.toUpperCase();
+                }
+              } catch(e) {}
+            }
+          }
+        }
+      } catch(e) {}
+      return base;
+    }
+
+    // Extraer TODAS las cantidades con nombre original, valor y unidad
+    function extractQuantities(modelID, expressID) {
+      var items = []; // [{name, value, unit}]
+      if (!psetsMap.has(expressID)) return items;
+      try {
+        psetsMap.get(expressID).forEach(function(pset) {
+          if (!pset.Quantities) return;
+          var qlist = pset.Quantities;
+          // Soportar tanto array JS como vector web-ifc
+          var len = qlist.length !== undefined ? qlist.length : (qlist.size ? qlist.size() : 0);
+          for (var qi = 0; qi < len; qi++) {
+            var qRef = qlist.length !== undefined ? qlist[qi] : qlist.get(qi);
+            try {
+              var line = state.ifcApi.GetLine(modelID, qRef.value);
+              if (!line || !line.Name) continue;
+              var qname = fv(line.Name);
+              if (line.LengthValue !== undefined && line.LengthValue !== null) {
+                var v = parseFloat(fv(line.LengthValue));
+                if (!isNaN(v) && v !== 0) items.push({name:qname, value:v, unit:'m'});
+              }
+              if (line.AreaValue !== undefined && line.AreaValue !== null) {
+                var v2 = parseFloat(fv(line.AreaValue));
+                if (!isNaN(v2) && v2 !== 0) items.push({name:qname, value:v2, unit:'m\u00b2'});
+              }
+              if (line.VolumeValue !== undefined && line.VolumeValue !== null) {
+                var v3 = parseFloat(fv(line.VolumeValue));
+                if (!isNaN(v3) && v3 !== 0) items.push({name:qname, value:v3, unit:'m\u00b3'});
+              }
+              if (line.CountValue !== undefined && line.CountValue !== null) {
+                var v4 = parseFloat(fv(line.CountValue));
+                if (!isNaN(v4) && v4 !== 0) items.push({name:qname, value:v4, unit:'und'});
+              }
+              if (line.WeightValue !== undefined && line.WeightValue !== null) {
+                var v5 = parseFloat(fv(line.WeightValue));
+                if (!isNaN(v5) && v5 !== 0) items.push({name:qname, value:v5, unit:'kg'});
+              }
+            } catch(e) {}
+          }
+        });
+      } catch(e) { console.warn('Error extractQuantities:', e); }
+      // Fallback: buscar en propiedades comunes si no se encontraron Qto
+      if (items.length === 0) {
+        try {
+          psetsMap.get(expressID).forEach(function(pset) {
+            if (!pset.HasProperties) return;
+            var hpList = pset.HasProperties;
+            var hpLen = hpList.length !== undefined ? hpList.length : (hpList.size ? hpList.size() : 0);
+            for (var hi = 0; hi < hpLen; hi++) {
+              var pRef = hpList.length !== undefined ? hpList[hi] : hpList.get(hi);
+              try {
+                var pr = state.ifcApi.GetLine(modelID, pRef.value);
+                var pn = fv(pr.Name);
+                var pv = parseFloat(fv(pr.NominalValue));
+                if (isNaN(pv) || pv === 0) continue;
+                var pnl = pn.toLowerCase();
+                if (pnl.indexOf('area') !== -1) items.push({name:pn, value:pv, unit:'m\u00b2'});
+                else if (pnl.indexOf('volume') !== -1) items.push({name:pn, value:pv, unit:'m\u00b3'});
+                else if (pnl.indexOf('length') !== -1 || pnl.indexOf('height') !== -1 || pnl.indexOf('width') !== -1 || pnl.indexOf('depth') !== -1) items.push({name:pn, value:pv, unit:'m'});
+              } catch(e) {}
+            }
+          });
+        } catch(e) {}
+      }
+      return items;
+    }
+
+    // Auditar un elemento completo — todo en try/catch para evitar romper el panel
+    function auditElement(modelID, expressID) {
+      var result = { expressID: expressID, category: 'UNKNOWN', name: 'Elemento', materials: [], qty: [] };
+      try {
+        var el = null;
+        try { el = state.ifcApi.GetLine(modelID, expressID); } catch(e) {}
+        var cat = resolveCategory(modelID, expressID);
+        result.category = cat;
+        result.name = el ? (fv(el.Name) || catLabel(cat)) : catLabel(cat);
+        result.materials = materialsMap.get(expressID) || [];
+        result.qty = extractQuantities(modelID, expressID);
+        // Para puertas/ventanas asegurar conteo mínimo de 1
+        if (cat.indexOf('WINDOW') !== -1 || cat.indexOf('DOOR') !== -1) {
+          var hasCount = false;
+          result.qty.forEach(function(q) { if (q.unit === 'und') hasCount = true; });
+          if (!hasCount) result.qty.push({name:'Conteo', value:1, unit:'und'});
+        }
+      } catch(e) {
+        console.warn('Error auditElement ID ' + expressID + ':', e);
+      }
+      return result;
+    }
+
+
+    // ============================================================
+    // 10.8) SELECCIÓN E INTERACCIÓN
+    // ============================================================
+    const raycaster = new THREE.Raycaster();
+    const mouse = new THREE.Vector2();
+    const originalColors = new Map();
+    const selectedElements = new Set();
+    
+    function setupInteraction() {
+      const container = document.getElementById('viewport-host');
+      let isDragging = false;
+      let startX = 0, startY = 0;
+      
+      container.addEventListener('pointerdown', (e) => {
+        isDragging = false;
+        startX = e.clientX;
+        startY = e.clientY;
+      });
+      
+      container.addEventListener('pointermove', (e) => {
+        if (Math.abs(e.clientX - startX) > 3 || Math.abs(e.clientY - startY) > 3) {
+          isDragging = true;
+        }
+      });
+      
+      container.addEventListener('pointerup', (e) => {
+        if (isDragging) return; // Si arrastró, fue un paneo/rotación
+        if (!state.modelGroup) return;
+        
+        const rect = container.getBoundingClientRect();
+        mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        
+        raycaster.setFromCamera(mouse, state.camera);
+        const intersects = raycaster.intersectObject(state.modelGroup, true);
+        
+        if (intersects.length > 0) {
+          const hit = intersects[0];
+          const mesh = hit.object;
+          const expressID = mesh.userData.expressID;
+          
+          if (!expressID) return;
+          
+          if (e.shiftKey) {
+            if (selectedElements.has(expressID)) deselectElement(expressID);
+            else selectElement(expressID, true);
+          } else {
+            clearSelection();
+            selectElement(expressID, false);
+          }
+          updatePropertiesPanel();
+        } else {
+          if (!e.shiftKey) {
+            clearSelection();
+            updatePropertiesPanel();
+          }
+        }
+      });
+
+      // Botón cerrar panel
+      document.getElementById('btn-close-props').addEventListener('click', () => {
+        clearSelection();
+        updatePropertiesPanel();
+      });
+    }
+
+    function selectElement(expressID, multi) {
+      selectedElements.add(expressID);
+      state.modelGroup.traverse(mesh => {
+        if (mesh.isMesh && mesh.userData.expressID === expressID) {
+          if (!originalColors.has(mesh.uuid)) {
+            originalColors.set(mesh.uuid, mesh.material.color.clone());
+          }
+          mesh.material.color.setHex(0x0ea5e9); // Azul Sky para selección
+        }
+      });
+    }
+    
+    function deselectElement(expressID) {
+      selectedElements.delete(expressID);
+      state.modelGroup.traverse(mesh => {
+        if (mesh.isMesh && mesh.userData.expressID === expressID) {
+          if (originalColors.has(mesh.uuid)) {
+            mesh.material.color.copy(originalColors.get(mesh.uuid));
+            originalColors.delete(mesh.uuid);
+          }
+        }
+      });
+    }
+
+    function clearSelection() {
+      selectedElements.forEach(id => deselectElement(id));
+      selectedElements.clear();
+    }
+
+    function updatePropertiesPanel() {
+      var panel = document.getElementById('properties-panel');
+      var title = document.getElementById('prop-title');
+      var subtitle = document.getElementById('prop-subtitle');
+      var content = document.getElementById('prop-content');
+
+      if (selectedElements.size === 0) {
+        panel.classList.remove('open');
+        return;
+      }
+
+      panel.classList.add('open');
+      var mid = state.currentModelID;
+      var ids = Array.from(selectedElements);
+
+      // Auditar todos los elementos seleccionados
+      var audits = ids.map(function(id) { return auditElement(mid, id); });
+
+      // Agrupar por categoría IFC (familia)
+      var groups = {};
+      audits.forEach(function(a) {
+        if (!groups[a.category]) groups[a.category] = { items:[], qtyMap:{}, materials:[] };
+        var g = groups[a.category];
+        g.items.push(a);
+        // Sumar cantidades por nombre
+        a.qty.forEach(function(q) {
+          var key = q.name + '|' + q.unit;
+          if (!g.qtyMap[key]) g.qtyMap[key] = {name:q.name, value:0, unit:q.unit};
+          g.qtyMap[key].value += q.value;
+        });
+        a.materials.forEach(function(m) { if (g.materials.indexOf(m) === -1) g.materials.push(m); });
+      });
+
+      var catKeys = Object.keys(groups);
+      var html = '';
+
+      // --- SELECCIÓN ÚNICA ---
+      if (ids.length === 1) {
+        var a = audits[0];
+        title.textContent = a.name;
+        subtitle.textContent = 'ID: ' + a.expressID;
+
+        // Badge de categoría
+        html += '<div style="margin-bottom:1rem">';
+        html += '<span class="cat-badge"><span class="cat-dot" style="background:' + catColor(a.category) + '"></span>' + catLabel(a.category) + '</span>';
+        html += '</div>';
+
+        // Materiales
+        html += '<div class="pset-group"><div class="pset-title">Materiales</div>';
+        if (a.materials.length > 0) {
+          html += '<div style="display:flex;flex-wrap:wrap;gap:0.2rem">';
+          a.materials.forEach(function(m) { html += '<span class="mat-chip">' + m + '</span>'; });
+          html += '</div>';
+        } else {
+          html += '<div class="text-xs text-slate-400">Sin materiales definidos</div>';
+        }
+        html += '</div>';
+
+        // Cantidades
+        html += '<div class="pset-group"><div class="pset-title">Cantidades</div>';
+        html += renderQtyCards(a.qty);
+        html += '</div>';
+
+        // Botón APU
+        html += '<button class="btn-apu" data-id="' + a.expressID + '" title="Asignar APU a este elemento">';
+        html += '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>';
+        html += 'Asignar APU</button>';
+
+      // --- MULTI-SELECCIÓN, UNA SOLA FAMILIA ---
+      } else if (catKeys.length === 1) {
+        var cat = catKeys[0];
+        var g = groups[cat];
+        title.textContent = catLabel(cat);
+        subtitle.textContent = g.items.length + ' elementos seleccionados';
+
+        html += '<div style="margin-bottom:1rem">';
+        html += '<span class="cat-badge"><span class="cat-dot" style="background:' + catColor(cat) + '"></span>' + catLabel(cat) + ' &times; ' + g.items.length + '</span>';
+        html += '</div>';
+
+        // Materiales consolidados
+        html += '<div class="pset-group"><div class="pset-title">Materiales</div>';
+        if (g.materials.length > 0) {
+          html += '<div style="display:flex;flex-wrap:wrap;gap:0.2rem">';
+          g.materials.forEach(function(m) { html += '<span class="mat-chip">' + m + '</span>'; });
+          html += '</div>';
+        } else {
+          html += '<div class="text-xs text-slate-400">Sin materiales definidos</div>';
+        }
+        html += '</div>';
+
+        // Cantidades totales
+        html += '<div class="pset-group"><div class="pset-title">Cantidades Totales</div>';
+        html += renderQtyCards(Object.values(g.qtyMap));
+        html += '</div>';
+
+        // Botón APU
+        var arrIds = g.items.map(function(item) { return item.expressID; });
+        html += '<button class="btn-apu" data-ids=\'' + JSON.stringify(arrIds) + '\' title="Asignar APU a todo el grupo">';
+        html += '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>';
+        html += 'Asignar APU a ' + catLabel(cat) + '</button>';
+
+      // --- MULTI-SELECCIÓN, VARIAS FAMILIAS ---
+      } else {
+        title.textContent = 'Selección Múltiple';
+        subtitle.textContent = ids.length + ' elementos · ' + catKeys.length + ' categorías';
+
+        catKeys.forEach(function(cat) {
+          var g = groups[cat];
+          html += '<div class="family-group">';
+          html += '<div class="family-group-header">';
+          html += '<span class="cat-dot" style="background:' + catColor(cat) + '"></span>';
+          html += '<span style="font-weight:700;font-size:0.82rem;color:#0f172a">' + catLabel(cat) + '</span>';
+          html += '<span class="family-count">' + g.items.length + '</span>';
+          html += '</div>';
+
+          // Materiales del grupo
+          if (g.materials.length > 0) {
+            html += '<div class="pset-group" style="margin-bottom:0.75rem"><div class="pset-title" style="margin-bottom:0.4rem">Materiales</div>';
+            html += '<div style="display:flex;flex-wrap:wrap;gap:0.2rem">';
+            g.materials.forEach(function(m) { html += '<span class="mat-chip">' + m + '</span>'; });
+            html += '</div></div>';
+          }
+
+          // Cantidades del grupo
+          html += '<div class="pset-group" style="margin-bottom:0.5rem"><div class="pset-title" style="margin-bottom:0.4rem">Cantidades</div>';
+          html += renderQtyCards(Object.values(g.qtyMap));
+          html += '</div>';
+
+          // Botón APU por grupo
+          var arrIdsMulti = g.items.map(function(item) { return item.expressID; });
+          html += '<button class="btn-apu" data-ids=\'' + JSON.stringify(arrIdsMulti) + '\' style="margin-top:0.5rem" title="Asignar APU a este grupo">';
+          html += '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>';
+          html += 'APU · ' + catLabel(cat) + '</button>';
+
+          html += '</div>';
+        });
+      }
+
+      content.innerHTML = html;
+    }
+
+    // Renderiza las tarjetas de cantidad — muestra TODAS las cantidades encontradas
+    function renderQtyCards(qtyItems) {
+      var h = '';
+      if (!qtyItems || qtyItems.length === 0) {
+        return '<div class="text-xs text-slate-400">Sin cantidades Qto disponibles</div>';
+      }
+      qtyItems.forEach(function(q) {
+        var decimals = (q.unit === 'und' || q.unit === 'kg') ? 0 : (q.unit === 'm³' ? 4 : 2);
+        var formatted = q.value.toFixed(decimals);
+        // Nombre en español cuando sea posible
+        var label = translateQtyName(q.name);
+        h += '<div class="qty-card"><span class="qty-label">' + label + '</span><span><span class="qty-value">' + formatted + '</span><span class="qty-unit">' + q.unit + '</span></span></div>';
+      });
+      return h;
+    }
+
+    // Traduce nombres estándar de Qto a español
+    function translateQtyName(name) {
+      var map = {
+        'Length':'Longitud','Height':'Altura','Width':'Ancho','Depth':'Profundidad',
+        'Perimeter':'Perímetro','NetArea':'Área Neta','GrossArea':'Área Bruta',
+        'NetSideArea':'Área Neta Lateral','GrossSideArea':'Área Bruta Lateral',
+        'NetFloorArea':'Área Neta Piso','GrossFloorArea':'Área Bruta Piso',
+        'NetVolume':'Volumen Neto','GrossVolume':'Volumen Bruto',
+        'Volume':'Volumen','CrossSectionArea':'Área Sección',
+        'OuterSurfaceArea':'Área Sup. Exterior','GrossWeight':'Peso Bruto',
+        'NetWeight':'Peso Neto','Count':'Conteo','Area':'Área',
+        'NominalLength':'Longitud Nominal','NominalWidth':'Ancho Nominal',
+        'NominalHeight':'Altura Nominal','GrossFootprintArea':'Área Planta Bruta'
+      };
+      return map[name] || name;
+    }
+
+
+    // ============================================================
+    // 10.9) GESTIÓN DE APUS Y PRESUPUESTO
+    // ============================================================
+    
+    // Estado de APUs
+    state.apus = []; // Array de objetos {codigo, descripcion, unidad, valor}
+    state.apuAssignments = {}; // expressID -> codigo APU
+    let currentApuAssignmentTarget = null; // Grupo o elemento actual para asignar
+
+    // Elementos del DOM para APU
+    const apuDbModal = document.getElementById('apu-db-modal');
+    const apuSelectModal = document.getElementById('apu-select-modal');
+    const budgetPanel = document.getElementById('budget-panel');
+    
+    // Abrir/Cerrar modales y paneles
+    document.getElementById('btn-apu-db').addEventListener('click', () => {
+      apuDbModal.classList.add('open');
+      renderApuTable();
+    });
+    document.getElementById('btn-close-apu-db').addEventListener('click', () => apuDbModal.classList.remove('open'));
+    document.getElementById('btn-close-apu-select').addEventListener('click', () => apuSelectModal.classList.remove('open'));
+    document.getElementById('btn-close-budget').addEventListener('click', () => budgetPanel.classList.remove('open'));
+    
+    // Subir Excel (SheetJS)
+    document.getElementById('btn-upload-excel').addEventListener('click', () => document.getElementById('excel-input').click());
+    document.getElementById('excel-input').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      
+      const reader = new FileReader();
+      reader.onload = function(evt) {
+        try {
+          const data = evt.target.result;
+          const workbook = XLSX.read(data, { type: 'binary' });
+          const firstSheetName = workbook.SheetNames[0];
+          const worksheet = workbook.Sheets[firstSheetName];
+          const json = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
+          
+          // Asumimos formato: Código | Descripción | Unidad | Valor
+          const newApus = [];
+          for (let i = 1; i < json.length; i++) {
+            const row = json[i];
+            if (!row[0]) continue;
+            newApus.push({
+              codigo: String(row[0] || ''),
+              descripcion: String(row[1] || 'Sin descripción'),
+              unidad: String(row[2] || 'und'),
+              valor: parseFloat(row[3]) || 0
+            });
+          }
+          
+          state.apus = newApus;
+          renderApuTable();
+          updateBudgetPanel(); // Actualizar presupuesto si cambiaron valores
+          toast(`Cargados ${newApus.length} APUs correctamente`, 'success');
+        } catch(err) {
+          console.error(err);
+          toast('Error al procesar el Excel. Verifica el formato.', 'error');
+        }
+      };
+      reader.readAsBinaryString(file);
+      e.target.value = ''; // reset
+    });
+
+    // Supabase Placeholder
+    document.getElementById('btn-config-supabase').addEventListener('click', () => {
+      toast('Integración con Supabase en desarrollo.', 'info');
+    });
+
+    // Renderizar tabla DB
+    function renderApuTable() {
+      const tbody = document.getElementById('apu-table-body');
+      document.getElementById('apu-count').textContent = state.apus.length;
+      
+      if (state.apus.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center py-8 text-slate-500">No hay datos. Sube un archivo Excel para comenzar.</td></tr>';
+        return;
+      }
+      
+      let html = '';
+      state.apus.forEach(apu => {
+        html += `
+          <tr>
+            <td class="font-mono text-xs text-slate-500">${apu.codigo}</td>
+            <td class="font-medium">${apu.descripcion}</td>
+            <td class="text-slate-500">${apu.unidad}</td>
+            <td class="text-right font-mono font-bold">$ ${apu.valor.toLocaleString()}</td>
+          </tr>
+        `;
+      });
+      tbody.innerHTML = html;
+    }
+
+    // Buscador en modal de selección
+    document.getElementById('apu-search').addEventListener('input', (e) => {
+      renderApuSelectList(e.target.value);
+    });
+
+    // Renderizar lista para seleccionar
+    function renderApuSelectList(filter = '') {
+      const tbody = document.getElementById('apu-select-list');
+      const term = filter.toLowerCase();
+      
+      const filtered = state.apus.filter(a => 
+        a.codigo.toLowerCase().includes(term) || a.descripcion.toLowerCase().includes(term)
+      );
+      
+      if (filtered.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center py-8 text-slate-500">No se encontraron APUs.</td></tr>';
+        return;
+      }
+      
+      let html = '';
+      filtered.forEach(apu => {
+        html += `
+          <tr onclick="assignApu('${apu.codigo}')" class="hover:bg-slate-50">
+            <td class="font-mono text-xs text-slate-500 w-24">${apu.codigo}</td>
+            <td class="font-medium">${apu.descripcion}</td>
+            <td class="text-right font-mono text-emerald-600 font-bold w-32">$ ${apu.valor.toLocaleString()}</td>
+          </tr>
+        `;
+      });
+      tbody.innerHTML = html;
+    }
+
+    // Interceptar clics en los botones "Asignar APU" generados dinámicamente
+    document.getElementById('prop-content').addEventListener('click', (e) => {
+      const btn = e.target.closest('.btn-apu');
+      if (btn) {
+        if (state.apus.length === 0) {
+          toast('Primero sube un Excel con la base de datos de APUs', 'error');
+          return;
+        }
+        
+        // Determinar qué estamos asignando (un ID o un grupo de IDs de la misma familia)
+        const expressID = btn.dataset.id;
+        const familyIDs = btn.dataset.ids; // String JSON array
+        
+        if (expressID) {
+          currentApuAssignmentTarget = [parseInt(expressID)];
+          document.getElementById('apu-select-target-name').textContent = 'ID: ' + expressID;
+        } else if (familyIDs) {
+          currentApuAssignmentTarget = JSON.parse(familyIDs);
+          document.getElementById('apu-select-target-name').textContent = 'Varios elementos de la misma categoría';
+        }
+        
+        document.getElementById('apu-search').value = '';
+        renderApuSelectList();
+        apuSelectModal.classList.add('open');
+      }
+    });
+
+    // Asignar y actualizar
+    window.assignApu = function(codigo) {
+      if (!currentApuAssignmentTarget) return;
+      
+      currentApuAssignmentTarget.forEach(id => {
+        state.apuAssignments[id] = codigo;
+      });
+      
+      apuSelectModal.classList.remove('open');
+      toast(`APU ${codigo} asignado correctamente`, 'success');
+      
+      // Abrir panel izquierdo de presupuesto y actualizarlo
+      budgetPanel.classList.add('open');
+      updateBudgetPanel();
+    };
+
+    // Actualizar Panel de Presupuesto (Costo Total)
+    function updateBudgetPanel() {
+      const tbody = document.getElementById('budget-items-list');
+      const totalEl = document.getElementById('budget-total');
+      
+      if (Object.keys(state.apuAssignments).length === 0) {
+        tbody.innerHTML = '<div class="text-center text-sm text-slate-500 mt-10">No hay APUs asignados.</div>';
+        totalEl.textContent = '$ 0.00';
+        return;
+      }
+      
+      // Agrupar asignaciones para no listar 1000 elementos individuales,
+      // sino consolidar por APU asignado.
+      const consolidado = {}; // codigo -> {descripcion, unidad, valor, cantidad, costo}
+      let granTotal = 0;
+      
+      for (const [expressIDStr, codigo] of Object.entries(state.apuAssignments)) {
+        const expressID = parseInt(expressIDStr);
+        const apu = state.apus.find(a => a.codigo === codigo);
+        if (!apu) continue;
+        
+        if (!consolidado[codigo]) {
+          consolidado[codigo] = { ...apu, cantidad: 0, costo: 0 };
+        }
+        
+        // Obtener cantidad del elemento (simplificado: asume Área o Volumen dependiendo del elemento)
+        // NOTA: Como aún no está 100% resuelta la extracción detallada en esta versión, tomamos un valor default o extraemos Qto.
+        const qtyObj = extractQuantities(state.currentModelID, expressID);
+        let qtyToUse = 0;
+        
+        // Lógica de fallback para cantidad:
+        // Prioridad: Volumen -> Área -> Longitud -> Conteo (1)
+        const vol = qtyObj.find(q => q.unit.includes('m³') || q.unit === 'm3');
+        const area = qtyObj.find(q => q.unit.includes('m²') || q.unit === 'm2');
+        const len = qtyObj.find(q => q.unit === 'm');
+        
+        if (apu.unidad.includes('m3') || apu.unidad.includes('m³')) qtyToUse = vol ? vol.value : 0;
+        else if (apu.unidad.includes('m2') || apu.unidad.includes('m²')) qtyToUse = area ? area.value : 0;
+        else if (apu.unidad === 'm' || apu.unidad === 'ml') qtyToUse = len ? len.value : 0;
+        else qtyToUse = 1; // und
+        
+        consolidado[codigo].cantidad += qtyToUse;
+      }
+      
+      let html = '';
+      for (const code in consolidado) {
+        const item = consolidado[code];
+        item.costo = item.cantidad * item.valor;
+        granTotal += item.costo;
+        
+        html += `
+          <div class="bg-white border border-slate-200 rounded-lg p-3 mb-2 shadow-sm">
+            <div class="flex justify-between items-start mb-2">
+              <div>
+                <div class="font-mono text-[10px] font-bold text-slate-500">${item.codigo}</div>
+                <div class="font-semibold text-xs leading-tight text-slate-800">${item.descripcion}</div>
+              </div>
+            </div>
+            <div class="flex justify-between items-end border-t border-slate-100 pt-2">
+              <div class="text-xs text-slate-500">
+                <span class="font-bold text-slate-700">${item.cantidad.toFixed(2)}</span> ${item.unidad} &times; $${item.valor.toLocaleString()}
+              </div>
+              <div class="font-bold text-sm text-emerald-600">$${item.costo.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</div>
+            </div>
+          </div>
+        `;
+      }
+      
+      tbody.innerHTML = html;
+      totalEl.textContent = '$ ' + granTotal.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    }
+
+    // ============================================================
+    // 11) DRAG & DROP + FILE PICKER
+    // ============================================================
+    function setupDragAndDrop() {
+      const overlay = document.getElementById('drag-overlay');
+      let dragCounter = 0;
+
+      window.addEventListener('dragenter', (e) => {
+        e.preventDefault();
+        if (e.dataTransfer?.types?.includes('Files')) {
+          dragCounter++;
+          overlay.classList.add('visible');
+        }
+      });
+      window.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        dragCounter--;
+        if (dragCounter <= 0) overlay.classList.remove('visible');
+      });
+      window.addEventListener('dragover', (e) => e.preventDefault());
+      window.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dragCounter = 0;
+        overlay.classList.remove('visible');
+        const file = e.dataTransfer?.files?.[0];
+        if (file && file.name.toLowerCase().endsWith('.ifc')) loadIFCFile(file);
+        else if (file) toast('Solo se aceptan archivos .ifc', 'error');
+      });
+
+      const fileInput = document.getElementById('file-input');
+      const trigger = () => {
+        fileInput.value = '';
+        fileInput.click();
+      };
+      document.getElementById('btn-load-ifc-top').addEventListener('click', trigger);
+      document.getElementById('btn-load-ifc-welcome').addEventListener('click', trigger);
+      fileInput.addEventListener('change', (e) => {
+        const f = e.target.files?.[0];
+        if (f) loadIFCFile(f);
+      });
+    }
+
+
+    // ============================================================
+    // 12) BOOT
+    // ============================================================
+    async function boot() {
+      try {
+        setBootStatus('Configurando Three.js…');
+        initThreeScene();
+        setupDragAndDrop();
+        setupInteraction();
+        await initIfcApi();
+        toast('Listo — arrastra un IFC para comenzar', 'info', 4000);
+      } catch (err) {
+        console.error('Fallo en boot:', err);
+        setBootStatus('Error al iniciar — revisa la consola del navegador.');
+        toast('Error inicializando: ' + (err.message || err), 'error', 8000);
+      }
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', boot);
+    } else {
+      boot();
+    }
+
+  </script>
+</body>
+</html>
